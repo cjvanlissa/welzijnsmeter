@@ -1,0 +1,13 @@
+
+### Figure {{v}}
+
+```{r figcat{{v}}}
+knitr::include_graphics(paste0("aux_{{v}}.png"))
+```
+
+### Table {{v}}
+
+```{r tabcat{{v}}}
+tab <- read.csv("probtab_{{v}}.csv", stringsAsFactors = FALSE)
+knitr::kable(tab[,-1], digits = 2)
+```

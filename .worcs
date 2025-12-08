@@ -1,0 +1,21 @@
+worcs_version: 0.1.8
+creator: Lissa102
+entry_point: manuscript/manuscript.Rmd
+data:
+  data.csv:
+    synthetic: synthetic_data.csv
+    codebook: codebook_data.rmd
+    save_expression: write.csv(x = data, file = filename, row.names = FALSE)
+    load_expression: read.csv(file = filename, stringsAsFactors = TRUE)
+    labels: value_labels_data.yml
+  data2.csv:
+    save_expression: write.csv(x = data, file = filename, row.names = FALSE)
+    load_expression: read.csv(file = filename, stringsAsFactors = TRUE)
+    synthetic: synthetic_data2.csv
+    codebook: codebook_data2.rmd
+    labels: value_labels_data2.yml
+checksums:
+  data.csv: ff09db186ab7f713be4c38d1d2f846e9
+  synthetic_data.csv: d6205a20174b7c1c516f35080654438b
+  data2.csv: 58d9d7a2173471e601f101e7750abc96
+  synthetic_data2.csv: 814938fbd7e685e56a69fe1def346eea

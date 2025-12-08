@@ -1,0 +1,662 @@
+---
+title: "Caregiver Compass Analyses"
+output: bookdown::html_document2
+date: '`r format(Sys.time(), "%d %B, %Y")`'
+bibliography: references.bib
+knit: worcs::cite_all
+---
+
+```{r setup, include=FALSE}
+run_everything = FALSE
+library("worcs")
+library(tidySEM)
+library(psych)
+library(psychTools)
+library(lavaan)
+library(knitr)
+library(MplusAutomation)
+library(DT)
+# We recommend that you prepare your raw data for analysis in 'prepare_data.R',
+# and end that file with either open_data(yourdata), or closed_data(yourdata).
+# Then, uncomment the line below to load the original or synthetic data
+# (whichever is available), to allow anyone to reproduce your code:
+load_data()
+knitr::opts_chunk$set(echo = FALSE, results = "asis", warning = FALSE, message = FALSE)
+```
+
+The goal of this study was to establish a typology of caregivers who support a close other receiving outpatient psychological care.
+A qualitative pilot study among experts resulted in a theoretical expectation of the existence of four types of caregivers:
+
+**Balanced**: The balanced caregiver experiences relative balance between the costs and benefits of caring for a close other.
+
+**Imbalanced**: The imbalanced caregiver experiences a precarious balance between the costs and benefits of caring for a close other.
+
+**Lonely**: The lonely caregiver experiences a strong sense of isolation.
+
+**Entrapped**: The entrapped caregiver strongly feels a sense of being entangled in responsibilities which are difficult to fulfill.
+
+We validated this hypothesized class solution in a convenience sample of caregivers, with no prior sample size justification.
+
+# Preparing data
+
+```{r}
+# Scales
+scales_list <- list(
+  burden = grep("^belast_\\d+$", names(data), value = TRUE),
+  rel_qual = grep("^rel_\\d+$", names(data), value = TRUE),
+  support = grep("^steun_\\d+$", names(data), value = TRUE),
+  competence = grep("^sscq_\\d+$", names(data), value = TRUE),
+  worries = grep("^other_\\d+$", names(data), value = TRUE),
+  entrapment = grep("^vrijheid_\\d+$", names(data), value = TRUE),
+  loneliness = grep("^lon_\\d+$", names(data), value = TRUE)
+)
+scaledat <- data[unlist(scales_list)]
+# cfascores <- sapply(names(scales_list), function(n){
+#   tmp <- scaledat[scales_list[[n]]]
+#   mod <- cfa(paste0("F =~ ", paste0(scales_list[[n]], collapse = "+")), tmp, std.lv = TRUE)
+#   lavPredict(mod)
+# })
+scales <- create_scales(scaledat, scales_list)
+tab <- scales$descriptives
+write.csv(tab, "scale_descriptives_study1.csv", row.names = F)
+write.csv(scales$correlations, "scale_correlations_study1.csv", row.names = F)
+tab$Items <- as.integer(tab$Items)
+tab$n <- as.integer(tab$n)
+
+        datatable(
+          tab,
+          rownames = FALSE,
+          caption = "Scale descriptives",
+          options = list(columnDefs = list(list(
+            targets = 6, visible = FALSE
+          )),
+          "pageLength" = nrow(tab))
+        )
+```
+
+## Scale correlations
+
+```{r}
+
+
+        datatable(
+          scales$correlations,
+          rownames = T,
+          caption = "Scale correlations"
+        )
+```
+
+<!-- Two scales had low minimum factor loadings, suggesting that some items did not load highly on that scale: `r paste0(tab$Subscale[tab$min_load < .4], collapse = ", ")`. -->
+<!-- Confirmatory factor analyses were performed to examine which items loaded highly on these scales. -->
+
+All scales to be used as indicators have good to excellent reliability, but note that "worries" has at least one low factor loading.
+As reliability is good, however, we proceed with the scale as-is.
+The scale "support" has questionable reliability, which means that there may be substantial measurement error.
+All variables have low skew and kurtosis, suggesting that their distributions do not differ substantially from normal.
+
+```{r}
+# Add scale scores
+data <- cbind(data, scales$scores)
+data[unlist(scales_list)] <- NULL
+```
+
+# Latent class analysis
+
+```{r}
+#, "rel_qual", "support", "competence", 
+df <- data[c("burden", "entrapment", "worries", "loneliness")]
+library(OpenMx)
+
+# sums <- table_fit(mix)
+vars <- names(df)
+motvars <- grep("^mot", names(data), value = T)
+dfmot <- data[c("burden", "entrapment", "worries", "loneliness", motvars)]
+
+if(run_everything){
+  set.seed(2)
+  mix <- mx_profiles(df, classes = 1:7)
+  for(i in seq_along(mix)){
+    mix[[i]] <- mxTryHardWideSearch(mix[[i]], extraTries = 200)
+  }
+  saveRDS(mix, "mix.RData")
+} else {
+  mix <- readRDS("mix.RData")
+}
+
+if(run_everything){
+  mix4 <- tidySEM::mx_switch_labels(mix[[4]], param = "M[1,2]", decreasing = TRUE)
+  saveRDS(mix4, "mix4.RData")
+} else {
+  mix4 <- readRDS("mix4.RData")
+}
+cp <- class_prob(mix4)
+out <- list(counts = cp$sum.posterior$proportion)
+```
+
+We specified a model with free means and fixed variances across classes,
+with covariances constrained to zero,
+thus assuming independence of the items conditional on class membership.
+
+
+## Class enumeration
+
+We compared the fit of the theoretical model against models with different numbers of classes.
+All models converge without issues.
+Next, we check for local identifiability.
+Note that models with > 5 classes had relatively few observations per parameter (< 10).
+This could raise concerns regarding the local identifiability of those classes.
+Further note that the entropies of the 2-, 5- and 7-class solutions are lower than those of the 3-, 4-, and 6-class solutions.
+Since the goal is to interpret the class solution,
+higher entropy is desirable.
+
+```{r fit_table, eval=TRUE}
+tab_fit <- table_fit(mix) # model fit table
+formatRound(
+  DT::datatable(tab_fit[ , c("Name", "LL", "Parameters", "n",
+         "BIC", "Entropy",
+         "prob_min", "prob_max", 
+         "n_min", "n_max", "np_local")], rownames = FALSE, caption = "Model fit table"),
+  columns = c("LL", "BIC", "Entropy",
+         "prob_min", "prob_max", 
+         "n_min", "n_max", "np_local"),
+  digits = 2
+)
+```
+
+Finally, a scree plot shows that the BIC does not improve notably beyond the 4-class solution,
+and increases from the 6- to 7-class solution.
+
+```{r}
+plot(tab_fit)
+```
+
+We additionally conducted BLMR tests, and found that adding up to 6 classes significantly increased model fit:
+
+```{r eval = run_everything, echo = FALSE}
+if(run_everything){
+library(future)
+plan(multisession) # Parallel processing for Windows
+set.seed(9971)
+res_blrt <- BLRT(mix, replications = 1000)
+saveRDS(res_blrt, "resblrt.RData")
+}
+```
+```{r eval = TRUE, echo = FALSE}
+res_blrt <- readRDS("resblrt.RData")
+knitr::kable(res_blrt, caption = "BLRT test table", digits = 2)
+```
+
+In sum,
+we see that the theoretical 4-class solution received sufficient support as it had one of the lowest BIC values.
+
+## Interpreting the Final Class Solution
+
+The 4-class model yielded classes of reasonable size;
+the largest class comprised `r round(tab_fit$n_max[4]*100)`%,
+and the smallest comprised `r round(tab_fit$n_min[4]*100)`% of cases.
+The entropy was relatively low, S `r report(tab_fit$Entropy[4])`,
+indicating imperfect class separability.
+The posterior classification probability ranged from [`r report(tab_fit$prob_min[4], equals = F)`, `r report(tab_fit$prob_max[4], equals = F)`],
+which again indicates imperfect classification accuracy.
+
+## Model parameters
+
+Below is a table of the model parameters:
+
+```{r echo = FALSE, eval = run_everything}
+tab <- table_results(mix4, columns = c("label", "est", "se", "confint", "class"))
+classlabs <- paste0(c("Entrapped", "Imbalanced", "Balanced", "Lonely"), " (", round(out$counts*100), "%)")
+names(classlabs) <- paste0("class", 1:4)
+tab$class <- classlabs[tab$class]
+write.csv(tab, "lpa_tab_res.csv", row.names = FALSE)
+
+cp <- data.frame(class_prob(mix4)$individual)
+cp$label <- c("Entrapped", "Imbalanced", "Balanced", "Lonely")[cp$predicted]
+write.csv(cp, "class_labels.csv", row.names = FALSE)
+```
+```{r, eval = TRUE, echo=FALSE}
+tab <- read.csv("lpa_tab_res.csv", stringsAsFactors = FALSE)
+knitr::kable(tab, caption = "Four-class model results")
+```
+
+The results are best interpreted by examining a bivariate plot of the model and data.
+
+```{r}
+classlabs <- paste0(c("Entrapped", "Imbalanced", "Balanced", "Lonely"), " (", round(out$counts*100), "%)")
+names(classlabs) <- paste0("class", 1:4)
+indiv <- data.frame(cp$individual)
+indiv$predicted <- gsub(" .*$", "", classlabs)[indiv$predicted]
+write.csv(indiv, "individual_classes.csv")
+#plotMixtureDensities(mpluscont[[4]], variables = toupper(substr(names(df), 1,8)))
+if(run_everything){
+  library(ggplot2)
+
+plot_biv <- tidySEM::plot_bivariate(mix4, return_list = TRUE, label_class = classlabs)
+
+  saveRDS(plot_biv, "../plot_biv.RData")
+  png(file="bivariate_cont_4.png", width=297,height=210, units="mm", res = 300)
+  tidySEM:::merge_corplots(plot_biv)
+  dev.off()
+}
+```
+
+```{r echo = FALSE, eval = TRUE, fig.cap="Bivariate profile plot", out.width="80%"}
+knitr::include_graphics("bivariate_cont_4.png")
+```
+
+On the diagonal of the bivariate plot are weighted density plots:
+normal approximations of the density function of observed data,
+weighed by class probability.
+On the off-diagonal are plots for each pair of indicators,
+with the class means indicated by a point,
+class standard deviations indicated by lines,
+and covariances indicated by circles.
+As this model has zero covariances,
+all circles are round (albeit warped by the different scales of the X and Y axes).
+
+The marginal density plots show that trappedness distinguishes classes rather well.
+For all other indicators, groups are not always clearly separated in terms of marginal density: two classes coalesce on worries, two classes coalesce on loneliness, and two classe coalesce on burden.
+Nevertheless, the off-diagonal scatterplots show reasonable bivariate separation for all classes.
+As indicated in the figure, we labeled the classes based on their similarity to the theoretically expected classes.
+Note, however, that the imperfect class separability implies that these classes do not exist as clearly distinct patterns; rather, there is substantial overlap in the characteristics of the different classes, making it harder to classify people.
+
+
+## Auxiliary Analyses
+
+We used the BCH procedure (Bolck, Croon, & Hagenaars, 2004) to compare auxiliary variables across the latent classes while accounting for classification uncertainty.
+We used likelihood ratio tests to determine whether each auxiliary variable was significantly associated with class membership.
+Some of these variables are theorized to be predictors of class membership;
+others are theorized to be correlates or outcomes.
+Regardless of their theoretical relationship to class membership,
+the likelihood ratio test indicates whether this relationship is significant.
+
+For each auxiliary variable, we obtain an overall likelihood ratio test of the significance of differences across classes,
+as well as pairwise comparisons between classes.
+For continuous variables, we report the class-specific means;
+for nominal and ordinal variables, we plot the response distribution by class.
+
+```{r auxiliary, eval = TRUE}
+df_relationship <- mx_dummies(data$relatie_type)
+names(df_relationship) <- substring(names(df_relationship), 13)
+names(df_relationship)[1] <- "Rel_Anders"
+
+aux_ord <- list(
+  sexr = "sexr",
+  sexc = "sexc",
+  freq = "freq",
+  livingsit = "woonsit",
+  freqphone = "freqtel", 
+  comorbidity = "comorbidity",
+  illnesses = "illnesses")
+
+# Get response labels
+labs <- xlsx::read.xlsx("../Welzijnsmeter vragen.xlsx", 1, startRow = 2)
+labs <- labs[, c(1, 4)]
+labs <- labs[rowSums(is.na(labs)) == 0, ]
+labs <- labs[grepl("=", labs[[2]], fixed = T), ]
+relab <- lapply(labs$Antwoordcategorieen, function(l){
+  out <- strsplit(l, ",? (?=\\d)", perl = TRUE)[[1]]
+  names(out) <- gsub("=.*$", "", out)
+  out <- gsub("^.+?=", "", out)
+  names(out) <- trimws(names(out))
+  out <- trimws(out)
+  out
+})
+names(relab) = labs$NA.
+relab <- relab[names(relab) %in% unlist(aux_ord)]
+names(relab) <- names(aux_ord)[match(names(relab), unlist(aux_ord))]
+saveRDS(relab, "question_labels.RData")
+
+aux_dummies <- list(
+  institution = tolower(paste0("inst_", c(
+  "GP",
+  "Residential_care",
+  "Mental_Health_Care_Institute",
+  "Hospital",
+  "Basic_Mental_Healthcare",
+  "Supported_sheltered_living",
+  "Addiction_Care",
+  "Other"
+))),
+  motivation = c("mot_liefde", "mot_plicht", "mot_voldoening", "mot_voorkeur", "mot_relatie", "mot_conflict", "mot_nuttig", "mot_geen"),
+  acts = c("act_huishoud", "act_administratie", "act_sociaal", "act_emotioneel", "act_medicijn", "act_middelen", "act_NSSI", "act_anders"),
+  diagnosis = c("diag_depressie", "diag_man_dep", "diag_schizo", "diag_angst", "diag_borderline", "diag_middelen", "diag_psychisch", "diag_lichamelijk", "diag_ouderdom", "diag_anders"),
+  symptoms = c("symp_zintuig", "symp_wanen", "symp_activiteit", "symp_geheugen", "symp_gevaarlijk", "symp_storend", "symp_omgang", 
+"symp_anders"),
+  relatie = names(df_relationship)
+)
+
+aux_cont <- list(
+  ager = "ager",
+  agec = "agec",
+  distance = "afstand",
+  duration = "duur", 
+  rel_qual = "rel_qual",
+  support = "support",
+  competence = "competence")
+
+data <- data.frame(data, df_relationship)
+df_aux <- data[, c(unlist(aux_cont), unlist(aux_dummies), unlist(aux_ord))]
+# df_aux$sexc <- df_aux$sexc-1
+# df_aux$woonsit <- df_aux$woonsit-1
+# df_aux$comorbidity <- df_aux$comorbidity-1
+# df_aux <- cbind(df_aux, model.matrix(~relatie_type-1, df_aux))
+# df_aux[["relatie_type"]] <- NULL
+# auxvars$relatie_type <- grep("^relatie_type", names(df_aux), value = TRUE)
+
+res_aux_cont <- do.call(rbind, lapply(names(aux_cont), function(v){
+  mod <- BCH(mix4, data = data[[aux_cont[[v]]]])
+  tst <- lr_test(mod, compare = "M")
+  ps <- tst$pairwise$p
+  names(ps) <- paste0("p_", substr(tst$pairwise$Model1, 6, 6), "_v_", substr(tst$pairwise$Model2, 6, 6))
+  c(sapply(names(mod@submodels), function(m){mod[[m]]$M$values[1,1]}),
+    p_overall = tst$overall$p,
+    ps
+    )
+}))
+
+res_aux_cont <- data.frame(Variable = names(aux_cont), res_aux_cont)
+names(res_aux_cont)[2:5] <- gsub(" .*$", "", classlabs)
+library(ggplot2)
+
+res_aux_ord <- do.call(rbind, lapply(names(aux_ord), function(v){
+  thevar <- data[[aux_ord[[v]]]]
+  if(v == "sexr") thevar <- thevar + 1
+  thevar <- ordered(thevar, levels = sort(unique(thevar)))
+  mod <- BCH(mix4, data = thevar)
+  tst <- lr_test(mod)
+  ps <- tst$pairwise$p
+  tab_perc <- table_prob(mod)
+  tab_perc$Variable <- v
+  if(v %in% names(relab)){
+    tab_perc$Category <- relab[[v]][tab_perc$Category]
+  }
+  tab_perc$group <- gsub(" .*$", "", classlabs)[tab_perc$group]
+  write.csv(tab_perc, paste0("probtab_", v, ".csv"), row.names = FALSE)
+  p <- plot_prob(mod) + facet_wrap("group", labeller = labeller(group = classlabs))
+  ggsave(paste0("aux_", v, ".png"), p)
+  names(ps) <- paste0("p_", substr(tst$pairwise$Model1, 6, 6), "_v_", substr(tst$pairwise$Model2, 6, 6))
+  c(#sapply(names(mod@submodels), function(m){mod[[m]]$M$values[1,1]}),
+    p_overall = tst$overall$p,
+    ps
+    )
+}))
+
+res_aux_ord <- data.frame(Variable = names(aux_ord), res_aux_ord)
+
+# names(res_aux_ord)[2:5] <- gsub(" .*$", "", classlabs)
+
+res_aux_dum <- do.call(rbind, lapply(names(aux_dummies), function(v){
+  thevar <- data[, aux_dummies[[v]]]
+  thevar[] <- lapply(thevar, mxFactor, levels = c(0, 1))
+  smallcats <- sapply(thevar, function(i){
+    tb <- prop.table(table(i))
+    length(tb) == 1 | min(tb) < .05
+    })
+  thevar <- thevar[!smallcats]
+  model <- model <- paste0(
+          names(thevar), " | t1",
+          collapse = "\n"
+        )
+  mod <- BCH(mix4, model = model, data = thevar)
+  tst <- lr_test(mod)
+  ps <- tst$pairwise$p
+  tab_perc <- table_prob(mod)
+  tab_perc$Variable <- v
+  tab_perc$group <- gsub(" .*$", "", classlabs)[tab_perc$group]
+  tab_perc$Category <- paste0(rep(names(thevar), each = 2), "_", c("No", "Yes"))
+  write.csv(tab_perc, paste0("probtab_", v, ".csv"), row.names = FALSE)
+  p <- plot_prob(mod) + facet_wrap("group", labeller = labeller(group = classlabs)) + theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1))
+  ggsave(paste0("aux_", v, ".png"), p)
+  names(ps) <- paste0("p_", substr(tst$pairwise$Model1, 6, 6), "_v_", substr(tst$pairwise$Model2, 6, 6))
+  c(#sapply(names(mod@submodels), function(m){mod[[m]]$M$values[1,1]}),
+    p_overall = tst$overall$p,
+    ps
+    )
+}))
+
+res_aux_dum <- data.frame(Variable = names(aux_dummies), res_aux_dum)
+
+
+repthese <- grep("^p_\\d", names(res_aux_cont))
+names(res_aux_cont)[repthese] <- gsub("1", substr(classlabs[1], 1,1), names(res_aux_cont)[repthese])
+names(res_aux_cont)[repthese] <- gsub("2", substr(classlabs[2], 1,1), names(res_aux_cont)[repthese])
+names(res_aux_cont)[repthese] <- gsub("3", substr(classlabs[3], 1,1), names(res_aux_cont)[repthese])
+names(res_aux_cont)[repthese] <- gsub("4", substr(classlabs[4], 1,1), names(res_aux_cont)[repthese])
+
+names(res_aux_ord)[grepl("_v_", names(res_aux_ord), fixed = T)] <- grep("_v_", names(res_aux_cont), fixed = T, value = TRUE)
+
+names(res_aux_dum)[grepl("_v_", names(res_aux_dum), fixed = T)] <- grep("_v_", names(res_aux_cont), fixed = T, value = TRUE)
+
+res_aux_ord <- rbind(res_aux_ord, res_aux_dum)
+
+saveRDS(res_aux_cont, "res_aux_cont.RData")
+saveRDS(res_aux_ord, "res_aux_ord.RData")
+
+write.csv(res_aux_cont, "res_aux_cont.csv", row.names = FALSE)
+write.csv(res_aux_ord, "res_aux_ord.csv", row.names = FALSE)
+
+```
+
+## Continuous auxiliary variables
+
+```{r tabbchcont, results = "asis"}
+tab_aux_cont <- read.csv("res_aux_cont.csv", stringsAsFactors = FALSE)
+knitr::kable(tab_aux_cont, digits = 3, row.names = FALSE, caption = "Means by class for continuous auxiliary variables.")
+```
+
+## Categorical auxiliary variables
+
+```{r tabbchcat, results = "asis"}
+tab_aux_ord <- read.csv("res_aux_ord.csv", stringsAsFactors = FALSE)
+knitr::kable(tab_aux_ord, digits = 3, row.names = FALSE, caption = "Likelihood ratio tests for categorical auxiliary variables.")
+```
+
+```{r run-numeric-md, include=FALSE}
+out = NULL
+for (v in tab_aux_ord$Variable) {
+  out = c(out, knit_expand('tab_cat.rmd'))
+}
+```
+
+`r paste(knit(text = out), collapse = '\n')`
+
+
+# Test-retest reliability
+
+```{r}
+difs <- as.integer(readLines("../date_difs.txt"))
+```
+
+Test-retest reliability of the class solution was evaluated on a second sample of `r length(unique(data2$id))` participants who completed the questionnaire twice. The mean number of days between the first and second assessment was `r report(mean(abs(difs), na.rm = T), equals = F)` days (range: [`r min(abs(difs), na.rm = T)`, `r max(abs(difs), na.rm = T)`]).
+
+Scales were computed in the same way as before.
+The resulting descriptive statistics are below (including test-retest reliability of the individual scales):
+
+```{r, message=FALSE}
+# Scales
+scales_list <- list(
+  burden = grep("^belast_\\d+$", names(data2), value = TRUE),
+  rel_qual = grep("^rel_\\d+$", names(data2), value = TRUE),
+  support = grep("^steun_\\d+$", names(data2), value = TRUE),
+  competence = grep("^sscq_\\d+$", names(data2), value = TRUE),
+  worries = grep("^other_\\d+$", names(data2), value = TRUE),
+  entrapment = grep("^vrijheid_\\d+$", names(data2), value = TRUE),
+  loneliness = grep("^lon_\\d+$", names(data2), value = TRUE)
+)
+scaledat <- data2[unlist(scales_list)]
+
+scales <- create_scales(scaledat, scales_list)
+tab <- scales$descriptives
+write.csv(tab, "scale_descriptives_study2.csv", row.names = F)
+write.csv(scales$correlations, "scale_correlations_study2.csv", row.names = F)
+tab$Items <- as.integer(tab$Items)
+tab$n <- as.integer(tab$n)
+# Add scale scores
+data2 <- cbind(data2, scales$scores)
+retest <- suppressWarnings(sapply(names(scales_list), function(n){
+  tmp <- data.frame(time = data2$occasion, id = data2$idnum, data2[, scales_list[[n]]])
+  capture.output({tmp <- psych::testRetest(t1 = tmp, time = "time", id = "id", lmer = T, warnings = F)}, file = nullfile())
+  tmp$r12
+}))
+data2[unlist(scales_list)] <- NULL
+tab$retest <- retest
+        datatable(
+          tab,
+          rownames = FALSE,
+          caption = "Scale descriptives",
+          options = list(
+          "pageLength" = nrow(tab))
+        )%>%
+    formatRound(columns=c('retest'), digits=2)
+```
+
+
+To determine test-retest reliability of the latent class solution,
+we conducted latent transition analyses.
+These analyses estimate a latent class model (as before) at both time points, and then determine the proportion of participants who were assigned the same class in both time points (stayers) and the proportion who switched classes (movers).
+
+Our intention was to compare three models:
+One in which all parameters of the LCA model at both time points was freely estimated (thus allowing the properties of classes to vary across time);
+one in which the parameters were constrained across time (thus, the classes have the same interpretation across the two time points),
+and one in which the parameters at both timepoints were constrained to the values found in the previous study (thus, the classes have the same interpretation as in the previous study).
+
+However, we found that models 2 and 3 (with parameters constrained across time and constrained to values from Study 1) failed to converge.
+The Fisher information matrix for these models was non-positive definite,
+which is a likely consequence of the small sample size.
+
+```{r}
+library(MplusAutomation)
+if(run_everything){
+  df <- data2[c("idnum", "occasion", "burden", "entrapment", "worries", "loneliness")]
+  df <- reshape(df, direction = "wide",
+                   v.names = c("burden", "entrapment", "worries", "loneliness"),
+                   timevar = "occasion",
+                   idvar = "idnum")
+  names(df) <- gsub("_", "", names(df))
+  names(df) <- paste0(substr(names(df), 1, 7), gsub(".+?(\\d)$", "\\1", names(df)))
+  
+  capture.output(MplusAutomation::prepareMplusData(df = df, filename = "retestcont.dat"),
+                 file = nullfile())
+  MplusAutomation::runModels(filefilter = "retestcont_")
+  fit_retestcont <- readModels(filefilter = "retestcont_")
+  retest_wald <- readModels("retestcont_free_wald_dif_groups.out")
+  saveRDS(retest_wald, "retestwald.RData")
+  saveRDS(fit_retestcont, "retestcont.RData")
+} else {
+  fit_retest <- readRDS("retest.RData")
+  retest_wald <- readRDS("retestwald.RData")
+}
+
+fit_retestcont <- lapply(list(retest_wald), function(x){
+  out <- list(results = x,
+              ANALYSIS = "mixture")
+  class(out) <- c("mplusObject", class(out))
+  out
+})
+class(fit_retestcont) <- c("mixture.list", "model.list",   "list")
+
+fitretestcont <- mixtureSummaryTable(fit_retestcont, keepCols = c("Filename", "Parameters", "AIC", "BIC", "Entropy", "T11_VLMR_PValue", "T11_LMR_PValue", "BLRT_PValue", "min_N", "max_N", "min_prob",
+    "max_prob"))
+fitretestcont[, c("min_N", "max_N", "min_prob",
+    "max_prob")] <- t(sapply(fit_retestcont, function(i){
+  unlist(i$results$class_counts$modelEstimated[c(1:2), c(3:4)])
+}))
+
+fitretestcont$Filename <- c("1. Free")
+names(fitretestcont) <- c("Model", "Parameters", "AIC", "BIC", "Entropy", "movers", "stayers", "p_movers", "p_stayers")
+
+wald_time <- retest_wald$parameters$unstandardized
+wald_time <- wald_time$pval[grepl("^MC\\d{2}$", wald_time$param)]
+
+formatRound(
+  DT::datatable(fitretestcont, rownames = FALSE, caption = "Latent transition analysis with continuous and binary indicators"),
+  columns = c("AIC", "BIC", "Entropy", "p_movers", "p_stayers"),
+  digits = 2
+)
+```
+
+Therefore, we had no choice but to use the model with free parameters to establish test-retest reliability.
+The limitations of this approach are that 1) we cannot test whether the class solutions at the two measurement occasions can be interpreted identically, and 2) we cannot test whether the class solutions in this study can be interpreted the same as in Study 1.
+
+However, we can gain a qualitative understanding of *how different* the class solutions between the two measurement occasions are by testing the difference between the class parameters at both measurement occasions.
+All these difference tests were non-significant ($`r report(min(wald_time), equals = FALSE)` \geq p \geq `r report(max(wald_time), equals = FALSE)`$), thus there is no evidence that the class solutions at both time points should be interpreted differently.
+
+Furthermore, to explore *how different* the class solutions of Study 2 are from those of Study 1, we plotted the four classes of both studies in Figure \@ref(fig:figspiderretest).
+For all classes, a similar pattern of results emerged,
+with the same substantive interpretation as the classes from Study 1.
+
+```{r file = "../spider_retest.R", eval =run_everything}
+```
+
+```{r figspiderretest, fig.cap="Response pattern by latent class (panel) across Study 1 and Study 2"}
+knitr::include_graphics("../spider_retest.png")
+```
+
+Based on model estimated class membership, $`r report(fitretestcont[["p_movers"]][1]*100, equals = F)`\%$ of the sample) was classified as a mover.
+This indicates that the Welzijnsmeter has very high test-retest reliability ($`r report(fitretestcont[["p_stayers"]][1]*100, equals = F)`\%$).
+
+<!-- Create descriptives table -->
+
+
+```{r eval = run_everything}
+cont <- c("agec", "ager", "afstand", "freq", "freqtel", "duur", "burden",  "rel_qual", "support", "competence", "worries", "entrapment", 
+"loneliness")
+
+desc1 <- descriptives(data[cont])
+desc2 <- descriptives(data2[cont])
+names(desc2)[-c(1:2)] <- paste0(names(desc2)[-c(1:2)], ".2")
+desc1 <- merge(desc1, desc2, by = "name")
+desc1 <- cbind(desc1, t(sapply(cont, function(v){
+  tryCatch({out <- t.test(x = data[[v]], y = data2[[v]])
+  c(t = out$statistic, p = out$p.value)}, error = function(e){c(t= NA, p = NA)})
+})))
+relab <- readRDS("question_labels.RData")
+cat <- c("sexr", "sexc", "woonsit")
+datcat1 <- data[cat]
+datcat2 <- data2[cat]
+names(relab)[match(c("livingsit", "freqphone"), names(relab))] <- c("woonsit", "freqtel")
+datcat1[] <- lapply(cat, function(v){
+  thevar <- datcat1[[v]]
+  if(v == "sexr") thevar <- thevar+1
+  factor(thevar, levels = names(relab[[v]]), labels = relab[[v]])
+})
+datcat2[] <- lapply(cat, function(v){
+  thevar <- datcat2[[v]]
+  factor(thevar, levels = names(relab[[v]]), labels = relab[[v]])
+})
+desccat1 <- descriptives(datcat1)
+desccat2 <- descriptives(datcat2)
+names(desccat2)[-c(1:2)] <- paste0(names(desccat2)[-c(1:2)], ".2")
+desccat1 <- merge(desccat1, desccat2, by = "name")
+desccat1 <- desccat1[, -which(colSums(is.na(desccat1)) == nrow(desccat1))]
+desccat1 <- cbind(desccat1, t(sapply(cat, function(v){
+  tryCatch({out <- chisq.test(table(c(datcat1[[v]], datcat2[[v]]), c(rep(1, nrow(datcat1)), rep(2, nrow(datcat2)))))
+  c(chi2 = unclass(out$statistic), p = out$p.value)}, error = function(e){c(chi2= NA, p = NA)})
+})))
+write.csv(desccat1, "desccat.csv", row.names = FALSE)
+write.csv(desc1, "desccont.csv", row.names = FALSE)
+```
+<!-- End descriptives table -->
+
+# Descriptives of Samples 1 and 2
+
+```{r eval = TRUE, echo = FALSE}
+desccont <- read.csv("desccont.csv", stringsAsFactors = F)
+desccont <- desccont[, -which(colSums(is.na(desccont)) == nrow(desccont))]
+desccont <- desccont[, -which(sapply(desccont, function(i){length(unique(i))}) == 1)]
+knitr::kable(desccont, caption = "Descriptive statistics for continuous variables for samples 1 and 2", digits = 2)
+```
+
+```{r eval = TRUE, echo = FALSE}
+desccat <- read.csv("desccat.csv", stringsAsFactors = F)
+desccat <- desccat[, -which(sapply(desccat, function(i){length(unique(i))}) == 1)]
+knitr::kable(desccat, caption = "Descriptive statistics for categorical variables for samples 1 and 2", digits = 2)
+```
+
+# Conclusions
+
+* The theoretically expected classes are found
+* The test-retest reliability of the class solution is high
+* Class separability is relatively low, meaning that individuals tend to display characteristics that correspond to multiple classes and cannot be 
+

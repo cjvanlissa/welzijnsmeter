@@ -1,0 +1,7 @@
+relatie_type:
+  class: factor
+  '1': Partner
+  '2': Ouder
+  '3': Kind
+  '4': Familie
+  '5': Anders
